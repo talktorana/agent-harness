@@ -14,11 +14,67 @@ from typing import List, Optional
 from config import PROJECT_ROOT
 from tools_safety import git_guard
 
+#: What ``git rev-parse --is-inside-work-tree`` prints inside a real checkout.
+_TRUTHY = {"true", "1", "yes"}
+
+
+def _in_work_tree() -> bool:
+    """Is ``PROJECT_ROOT`` inside a git work tree?
+
+    THE SIDECAR HAS NO CHECKOUT, and that is by design: it mounts the
+    deployment directory READ-ONLY and ships no ``.git``. Every git verb there
+    answers
+
+        exit=128 [stderr] fatal: not a git repository ...
+
+    Measured across 203 scheduled passes (2026-11-27T09  ->  2026-12-03T20):
+    ``git_status`` was called **4 times and failed 4 times -- 100%**, and
+    ``git_diff``/``git_log``/``git_commit`` were called **zero** times in the
+    same window. So the discipline :mod:`prompts` demands -- "git_status
+    before your first edit, git_diff after your last" -- was not merely
+    failing, it was ABANDONED after the first try. The cost is not the four
+    turns; it is that no pass in that window read the diff it had produced.
+
+    A missing repository is not a broken tool, and it must not be reported as
+    a crash: the answer is a refusal that names the tree and says what to use
+    instead, so a pass stops asking and the console stops painting a warning
+    on a correct answer.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa: BLE001 -- no git binary: same answer as no repo
+        return False
+    return (proc.returncode == 0
+            and (proc.stdout or "").strip().lower() in _TRUTHY)
+
+
+def _no_repo(verb: str) -> str:
+    """Why a git verb cannot run here, and what to use instead.
+
+    Worded as ``REFUSED`` on purpose: :func:`session._failed` treats ERROR /
+    TIMEOUT / NOT FOUND / DECLINED as failures but not a refusal, because the
+    tool DID answer the question it was asked ("is there anything staged?"
+    -> "there is no checkout"). Scoring it as a failure inflated the warning
+    markers on runs that were doing exactly what their brief said.
+    """
+    return (
+        f"REFUSED git {verb}: {PROJECT_ROOT} is not a git work tree.\n"
+        f"This deployment mounts the project READ-ONLY and ships no .git, so "
+        f"nothing here can be staged, diffed, committed or restored. That is "
+        f"the environment, not a failed command -- do not retry it.\n"
+        f"To change deployed files, stage a deploy_request (the host applier "
+        f"mirrors accepted payloads into git). Keep findings with memory_append."
+    )
+
 
 def _git(args: List[str], timeout: int = 60) -> str:
     ok, why = git_guard(" ".join(args))
     if not ok:
         return why
+    if not _in_work_tree():
+        return _no_repo(" ".join(args))
     try:
         proc = subprocess.run(["git", *args], cwd=str(PROJECT_ROOT),
                               capture_output=True, text=True, timeout=timeout)

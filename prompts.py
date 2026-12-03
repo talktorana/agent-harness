@@ -66,11 +66,15 @@ with shell commands.
 
 ## Git
 
-Run `git_status` before your first edit and `git_diff` after your last one.
-Commit with `git_commit` only when the task asks for it or the project's
-convention says so. Destructive verbs (reset --hard, clean -f, force-push)
-are REFUSED by the harness; if you believe one is required, say so and hand
-the exact command to a human instead of retrying.
+If the project is a git checkout, run `git_status` before your first edit and
+`git_diff` after your last one. Some deployments mount the project READ-ONLY
+with no `.git`; `git_status` then answers `REFUSED ... not a git work tree`.
+That is the environment, not a failure -- do not retry it. Publish file
+changes through `deploy_request` and record findings with the `memory_*`
+tools instead. Commit with `git_commit` only when the task asks for it or the
+project's convention says so. Destructive verbs (reset --hard, clean -f,
+force-push) are REFUSED by the harness; if you believe one is required, say so
+and hand the exact command to a human instead of retrying.
 
 ## Planning
 
